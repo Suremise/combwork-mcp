@@ -375,6 +375,12 @@ node --test test\units.test.js test\leases.test.js test\sessions.test.js test\gu
     host check fails, or the guest's network never settles (restored to clean, disconnected);
   - crashes after the ACLs, the connect and the guest's network, and a call dying between connect and start: the next
     helper restores the VM disconnected with no ACLs; leftover ACLs at a release quarantine the VM.
+  - setup (MC-1601): install.ps1's switch detection and its make-or-restore block, and uninstall.ps1's
+    `Get-HostSwitch`, cut from the scripts and run with acl.ps1's `Select-SetupHostSwitch` and Hyper-V's switch
+    cmdlets mocked, under each PowerShell installed. Setup's switch is recognised by its Notes, or with its Notes lost
+    by `policy.json`'s switch Id, and then its Notes are written again (a write that doesn't take is refused). A
+    foreign `hvmcp-host` is refused by setup and left alone by uninstall: another Id, not internal, someone else's
+    Notes, policy.json's Id under another name, another recorded name, and no policy or no `hostNetwork`.
 - `guestnet.test.js` (MC-1563, MC-1565): hv.ps1's own `$GuestNet` (a Windows guest's network for a mode) run with
   Windows PowerShell 5.1 against stub network cmdlets that return real CimInstances and keep each adapter's DHCP state,
   addresses and default route:

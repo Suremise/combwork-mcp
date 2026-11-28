@@ -9,6 +9,22 @@
 #   every owner that isn't).
 #   The trusted-storage routines below (Use-StorageFolder and the rest) hold what the helper trusts.
 
+# MC-1556, MC-1601: setup's host-mode switches among $switches (Get-VMSwitch's), as { Switch, LostNotes }: an internal
+# switch named exactly hvmcp-host carrying the Notes setup wrote (hvmcp:host:<token>); or, when those Notes are gone
+# (seen on 28 Nov 2026 with nothing logged as changing the switch: docs/network.md), the internal hvmcp-host whose Id is
+# the one policy.json's hostNetwork records (written by setup, admin-only), with empty Notes (LostNotes: setup writes
+# them again). Never by the name alone: any other switch of that name is someone else's.
+function Select-SetupHostSwitch($switches, $hostNetwork) {
+  $named = @($switches | Where-Object { $_ -and [string]$_.Name -ceq 'hvmcp-host' -and [string]$_.SwitchType -eq 'Internal' })
+  $id = if ($hostNetwork -and [string]$hostNetwork.switchName -ceq 'hvmcp-host') { [string]$hostNetwork.switchId } else { '' }
+  $guid = [guid]::Empty
+  if (-not [guid]::TryParse($id, [ref]$guid) -or $guid -eq [guid]::Empty) { $id = '' }
+  @(foreach ($sw in $named) {
+    if ([string]$sw.Notes -match '^hvmcp:host:[0-9a-f]{32}$') { [pscustomobject]@{ Switch = $sw; LostNotes = $false } }
+    elseif ($id -and [string]::IsNullOrWhiteSpace([string]$sw.Notes) -and [guid]([string]$sw.Id) -eq $guid) { [pscustomobject]@{ Switch = $sw; LostNotes = $true } }
+  })
+}
+
 function Assert-NoReparse([string]$Path) {
   $p = [IO.Path]::GetFullPath($Path)
   while ($p) {

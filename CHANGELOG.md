@@ -16,6 +16,10 @@ keeps its own version in `servers/<name>/meta.json`. Releases before 1.8.0 are o
   read, and matching the SHA-256 the guest takes of them (a Linux VM's dispatcher sends one too; one built before this
   is checked for its offset and length). A read that doesn't match fails, naming the file, and returns none of it.
   Rerun setup (`setup\install.cmd`) to get the fix: it is in the helper (MC-1600).
+- Setup and uninstall recognise setup's host-mode switch `hvmcp-host` whose Notes were lost, by the switch Id
+  `policy.json` records. A rerun refused it before ("A switch named hvmcp-host exists that setup didn't make"), and
+  uninstall left it behind. Setup writes the Notes again. Any other switch of that name is still refused. See
+  [network.md](servers/hyper-v/docs/network.md) ("How setup knows its switch") for what was seen (MC-1601).
 
 ## 1.10.0
 

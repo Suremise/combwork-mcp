@@ -442,6 +442,92 @@ test('setup: the host-subnet check loads helper/net.js and refuses a bad or clas
   }
 })
 
+// MC-1601: setup's host-mode switch whose Notes were lost (found on the maintainer's PC: Internal, Notes empty, its Id
+// policy.json's) is still setup's, in install and uninstall; any other hvmcp-host stays refused. Setup's own blocks, cut
+// from install.ps1 and uninstall.ps1 and run with acl.ps1's Select-SetupHostSwitch, Hyper-V's cmdlets mocked, under each
+// PowerShell setup runs under (not elevated, nothing real touched).
+test('setup and uninstall (MC-1601): setup\'s switch with lost Notes is recognised by policy.json\'s switchId and its Notes written again; a foreign hvmcp-host is still refused', { skip: process.platform !== 'win32' }, () => {
+  const { spawnSync } = require('child_process')
+  const setup = path.join(__dirname, '..', 'setup')
+  const inst = fs.readFileSync(path.join(setup, 'install.ps1'), 'utf8')
+  const unin = fs.readFileSync(path.join(setup, 'uninstall.ps1'), 'utf8')
+  const detect = /^\$hostSwName = 'hvmcp-host'\r?\n[\s\S]*?\r?\nif \(\$hostSw\.Count -and -not \$ourHostSw\) \{ throw [^\n]*\n/m.exec(inst)
+  assert.ok(detect, 'install.ps1\'s detection block')
+  const make = /^  if \(-not \$ourHostSw\) \{\r?\n[\s\S]*?\r?\n  \}\r?\n/m.exec(inst)
+  assert.ok(make && /LostNotes/.test(make[0]), 'install.ps1\'s make-or-restore block')
+  const getHost = /^# MC-1601: policy\.json's hostNetwork, read once here[\s\S]*?\r?\nfunction Get-HostSwitch \{[^\n]*\n/m.exec(unin)
+  assert.ok(getHost, 'uninstall.ps1\'s Get-HostSwitch')
+  assert.ok(/\. \(Join-Path \$PSScriptRoot 'acl\.ps1'\)/.test(inst) && /\. \(Join-Path \$PSScriptRoot 'acl\.ps1'\)/.test(unin), 'both load acl.ps1')
+  const ID = 'ace11ada-d8f2-43c2-a191-fc8866eff637'
+  const OTHER = '11111111-2222-3333-4444-555555555555'
+  const sc = scratch('setup-hostswitch')
+  const q = s => s.replace(/'/g, "''")
+  // A fake Hyper-V: the switches named in switches.json; Set-VMSwitch records what it wrote (dropNotes: it doesn't take).
+  const harness = (body) => [
+    'param([string]$dir)',
+    "$ErrorActionPreference = 'Stop'",
+    `. '${q(path.join(setup, 'acl.ps1'))}'`,
+    "$fake = Get-Content -Raw -LiteralPath (Join-Path $dir 'switches.json') | ConvertFrom-Json",
+    '$script:sws = @($fake.switches | ForEach-Object { [pscustomobject]@{ Name = $_.name; Id = [guid]$_.id; SwitchType = $_.type; Notes = [string]$_.notes } })',
+    'function Get-VMSwitch { param([string]$Name, $Id, $ErrorAction) if ($Id) { $script:sws | Where-Object { $_.Id -eq [guid]"$Id" } } else { $script:sws | Where-Object { $_.Name -eq $Name } } }',
+    'function Set-VMSwitch { param($VMSwitch, [string]$Notes) $script:wrote = $Notes; if (-not $fake.dropNotes) { $VMSwitch.Notes = $Notes } }',
+    "function New-VMSwitch { param($Name, $SwitchType, $Notes) $script:made = $Notes; [pscustomobject]@{ Name = $Name; Id = [guid]::NewGuid(); SwitchType = $SwitchType; Notes = $Notes } }",
+    'function Step($m) { Write-Output "STEP $m" }',
+    body
+  ].join('\n')
+  const installFile = path.join(sc.dir, 'install-part.ps1')
+  fs.writeFileSync(installFile, harness([
+    "$curPolicy = if (Test-Path -LiteralPath (Join-Path $dir 'policy.json')) { Get-Content -Raw -LiteralPath (Join-Path $dir 'policy.json') | ConvertFrom-Json } else { $null }",
+    'try {',
+    detect[0],
+    "  Write-Output ('FOUND ' + $(if ($ourHostSw) { [string]$ourHostSw.Id + ' lost=' + $hostSel.LostNotes } else { 'none' }))",
+    make[0],
+    "  Write-Output ('NOTES ' + [string]$ourHostSw.Notes)",
+    '} catch { Write-Output "REFUSED $($_.Exception.Message)" }'
+  ].join('\n')))
+  const uninstallFile = path.join(sc.dir, 'uninstall-part.ps1')
+  fs.writeFileSync(uninstallFile, harness([
+    '$state = $dir',
+    getHost[0],
+    "Write-Output ('UNINSTALL ' + ((Get-HostSwitch | ForEach-Object { [string]$_.Id }) -join ','))"
+  ].join('\n')))
+  const notes = 'hvmcp:host:' + 'ab'.repeat(16)
+  const hostNetwork = { switchId: ID, switchName: 'hvmcp-host', subnet: '10.137.42.0/24', hostAddress: '10.137.42.1' }
+  const cases = [
+    // [what, switches, policy's hostNetwork (or null: no policy), dropNotes, install's expected lines, uninstall's ids]
+    ['Notes intact', [{ name: 'hvmcp-host', id: ID, type: 'Internal', notes }], hostNetwork, false, [`FOUND ${ID} lost=False`, `NOTES ${notes}`], ID],
+    ['Notes lost, Id policy.json\'s: recognised, Notes written again', [{ name: 'hvmcp-host', id: ID, type: 'Internal', notes: '' }], hostNetwork, false, [`FOUND ${ID} lost=True`, /^STEP Host mode: setup's switch hvmcp-host \(ace11ada-[^)]+\) had lost its Notes; they are written again\.$/, /^NOTES hvmcp:host:[0-9a-f]{32}$/], ID],
+    ['Notes lost, Id in uppercase in policy.json', [{ name: 'hvmcp-host', id: ID, type: 'Internal', notes: '' }], { ...hostNetwork, switchId: ID.toUpperCase() }, false, [`FOUND ${ID} lost=True`, /^STEP Host mode: setup's switch hvmcp-host/, /^NOTES hvmcp:host:[0-9a-f]{32}$/], ID],
+    ['Notes lost and writing them again doesn\'t take', [{ name: 'hvmcp-host', id: ID, type: 'Internal', notes: '' }], hostNetwork, true, [`FOUND ${ID} lost=True`, /^REFUSED Setup's switch hvmcp-host \(ace11ada-[^)]+\) had lost its Notes, and writing them again didn't take: run setup again\.$/], ID],
+    ['a foreign hvmcp-host (another Id)', [{ name: 'hvmcp-host', id: OTHER, type: 'Internal', notes: '' }], hostNetwork, false, [/^REFUSED A switch named hvmcp-host exists that setup didn't make \(it isn't internal, or its Notes aren't setup's and its Id isn't the one policy\.json records\): rename or remove it, then run this again\. Nothing was changed\.$/], ''],
+    ['policy.json\'s Id, but not internal', [{ name: 'hvmcp-host', id: ID, type: 'External', notes: '' }], hostNetwork, false, [/^REFUSED A switch named hvmcp-host exists that setup didn't make/], ''],
+    ['policy.json\'s Id, but someone else\'s Notes', [{ name: 'hvmcp-host', id: ID, type: 'Internal', notes: 'mine' }], hostNetwork, false, [/^REFUSED A switch named hvmcp-host exists that setup didn't make/], ''],
+    ['policy.json\'s Id under another name (renamed): not ours by that name', [{ name: 'hvmcp-host', id: OTHER, type: 'Internal', notes: '' }, { name: 'renamed', id: ID, type: 'Internal', notes: '' }], hostNetwork, false, [/^REFUSED A switch named hvmcp-host exists that setup didn't make/], ''],
+    ['policy.json names another switch name', [{ name: 'hvmcp-host', id: ID, type: 'Internal', notes: '' }], { ...hostNetwork, switchName: 'other' }, false, [/^REFUSED A switch named hvmcp-host exists that setup didn't make/], ''],
+    ['no policy.json (a first run)', [{ name: 'hvmcp-host', id: ID, type: 'Internal', notes: '' }], null, false, [/^REFUSED A switch named hvmcp-host exists that setup didn't make/], ''],
+    ['a policy.json without hostNetwork', [{ name: 'hvmcp-host', id: ID, type: 'Internal', notes: '' }], 'none', false, [/^REFUSED A switch named hvmcp-host exists that setup didn't make/], ''],
+    ['no switch: setup makes one', [], hostNetwork, false, ['FOUND none', /^NOTES hvmcp:host:[0-9a-f]{32}$/], '']
+  ]
+  for (const E of require('./helpers').psEngines()) {
+    for (const [what, switches, hn, dropNotes, want, ids] of cases) {
+      const dir = path.join(sc.dir, 'case')
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.mkdirSync(dir)
+      fs.writeFileSync(path.join(dir, 'switches.json'), JSON.stringify({ switches, dropNotes }))
+      if (hn) fs.writeFileSync(path.join(dir, 'policy.json'), JSON.stringify(hn === 'none' ? { schema: 1, maxNetwork: 'none' } : { schema: 1, maxNetwork: 'host', hostNetwork: hn }))
+      const run = file => spawnSync(E.exe, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, '-dir', dir], { encoding: 'utf8', env: E.env, timeout: T.spawnMs })
+      const r = run(installFile)
+      assert.strictEqual(r.status, 0, `PowerShell ${E.name}, ${what}: ${r.stdout}${r.stderr}`)
+      const lines = r.stdout.split(/\r?\n/).filter(Boolean)
+      assert.strictEqual(lines.length, want.length, `PowerShell ${E.name}, ${what}: ${r.stdout}`)
+      want.forEach((w, i) => typeof w === 'string' ? assert.strictEqual(lines[i], w, `PowerShell ${E.name}, ${what}`) : assert.match(lines[i], w, `PowerShell ${E.name}, ${what}`))
+      const u = run(uninstallFile)
+      assert.strictEqual(u.status, 0, `PowerShell ${E.name}, ${what} (uninstall): ${u.stdout}${u.stderr}`)
+      assert.strictEqual(u.stdout.trim(), `UNINSTALL ${ids}`.trim(), `PowerShell ${E.name}, ${what}: uninstall removes setup's switch, and only it`)
+    }
+  }
+})
+
 test('server.js (MC-1570): a helper without the network-modes feature is never sent a string network: vm_start, vm_reset and pool_plan refuse each mode, none included, with "run setup again"; the old booleans go through as before', async t => {
   const { server } = require('../client')
   const sc = scratch('net-feature', { policy: { maxVms: 3 } })
