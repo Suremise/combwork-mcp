@@ -141,7 +141,9 @@ function checkedPiece(f, from, { hashed = false } = {}) {
   if (f.bytes !== undefined && f.bytes !== buf.length) throw bad(`the guest read ${f.bytes} bytes and ${buf.length} arrived`)
   if (hashed && typeof f.sha256 !== 'string') throw bad('the guest named no SHA-256 for the bytes it read')
   if (typeof f.sha256 === 'string' && f.sha256.toLowerCase() !== sha256(buf)) throw bad("the bytes that arrived don't match the SHA-256 of those the guest read")
-  if (Number.isFinite(f.size) && from + buf.length > f.size) throw bad(`bytes ${from}-${from + buf.length} are past its end (${f.size})`)
+  // Bytes past the file's end can't be its bytes. An empty piece at or past the end is no read (readOut's offset past
+  // the end, or a file that shrank before this piece was read): nothing comes back, and that is no error.
+  if (buf.length && Number.isFinite(f.size) && from + buf.length > f.size) throw bad(`bytes ${from}-${from + buf.length} are past its end (${f.size})`)
   return buf
 }
 /**

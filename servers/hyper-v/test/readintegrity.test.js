@@ -179,6 +179,14 @@ test('MC-1600: a guest that reads from the wrong place, bytes changed on the way
   knob({ readNoHash: true })
   assert.match((await s.call('vm_read_out', { paths: ['small.bin'], base64: true })).text, /the guest named no SHA-256 for the bytes it read/)
   knob({})
+  // Round 2: an offset at or past the end is still an empty read, never an integrity failure.
+  for (const at of [five.length, five.length + 1, five.length + 1_000_000]) {
+    const r = await s.call('vm_read_out', { paths: ['five.bin'], base64: true, offset: at, maxBytes: MB })
+    assert.strictEqual(r.isError, false, `offset ${at}: ${r.text.slice(0, 300)}`)
+    assert.ok(!/couldn't be read reliably/.test(r.text), r.text.slice(0, 300))
+    // Empty, so given as (empty) text: a title naming no bytes, and no offset to read on from.
+    assert.strictEqual(r.content[0].text, `--- five.bin (bytes ${at}-${at} of ${five.length}) ---\n`, `offset ${at}: nothing`)
+  }
   const ok = parts(await s.call('vm_read_out', { paths: ['five.bin'], base64: true, maxBytes: 6 * MB, maxTotalBytes: 6 * MB }))
   assert.strictEqual(sha(ok[0].buf), sha(five), 'and as the guest reads it, it is the file')
 })
@@ -194,5 +202,8 @@ test('MC-1600: checkedPiece takes a piece only as the guest says it read it', ()
   assert.ok(checkedPiece(f({ sha256: undefined, bytes: undefined }), 2), 'a Linux dispatcher from before MC-1600: no hash to check')
   assert.throws(() => checkedPiece(f({ data: 'MjM0NTY3ODk' }), 2), /not valid base64/)
   assert.throws(() => checkedPiece(f({ size: 5 }), 2), /past its end \(5\)/)
+  // Round 2: an empty piece at or past the end is an empty read (readOut's offset past the end, a file that shrank).
+  for (const at of [10, 11, 50]) assert.strictEqual(checkedPiece({ path: 'x', size: 10, offset: at, data: '' }, at).length, 0, `empty at ${at}`)
+  assert.strictEqual(checkedPiece({ path: 'x', size: 10, offset: 12, bytes: 0, sha256: sha(Buffer.alloc(0)), data: '' }, 12, { hashed: true }).length, 0)
   assert.throws(() => checkedPiece(f({ offset: undefined }), 2), /read from byte undefined, not 2/)
 })
