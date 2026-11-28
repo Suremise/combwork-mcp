@@ -482,7 +482,8 @@ def op_read(req, _):
                 if fd != root:
                     os.close(fd)
             total += len(data)
-            out.append({'path': '/'.join(parts), 'size': size, 'offset': off, 'cut': off + len(data) < size, 'data': base64.b64encode(data).decode('ascii')})
+            # MC-1600: the bytes read and their SHA-256, so the helper can tell they arrived as read.
+            out.append({'path': '/'.join(parts), 'size': size, 'offset': off, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest(), 'cut': off + len(data) < size, 'data': base64.b64encode(data).decode('ascii')})
             if total >= max_total:
                 break
     finally:

@@ -496,10 +496,20 @@ $GuestRead = {
       $b = New-Object byte[] $len; $got = 0
       while ($got -lt $len) { $r = $fs.Read($b, $got, $len - $got); if ($r -le 0) { break }; $got += $r }
       $total += $got
-      $out += @{ path = [string]$p; size = $fs.Length; offset = $off; cut = ($fs.Length -gt ($off + $got)); data = [Convert]::ToBase64String($b, 0, $got) }
+      # MC-1600: the SHA-256 of the bytes read, so the helper can tell they arrived as read, from the offset named.
+      $sha = [Security.Cryptography.SHA256]::Create()
+      try { $hash = -join ($sha.ComputeHash($b, 0, $got) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+      $out += @{ path = [string]$p; size = $fs.Length; offset = $off; bytes = $got; sha256 = $hash; cut = ($fs.Length -gt ($off + $got)); data = [Convert]::ToBase64String($b, 0, $got) }
     } finally { $fs.Close() }
   }
   @{ files = $out }
+}
+
+# MC-1600: what the dispatcher passes $GuestRead, from the helper's arguments. offset went missing here (every read was
+# from the file's start, under headers naming the offset asked for), so it is built in one place the tests run for real.
+$GuestReadArgs = {
+  param($a)
+  @{ paths = @($a.paths); offset = [long]$a.offset; maxBytes = [long]$a.maxBytes; maxTotalBytes = [long]$a.maxTotalBytes }
 }
 
 # MC-1582: a persistent VM's park, in place of a restore: its disk is left as it is (no checkpoint is applied or read).
@@ -1430,7 +1440,7 @@ try {
     'guest-list' { $vm = Get-OwnVm $a; Invoke-Command -VMId $vm.Id -Credential (Cred $a.cred) -ScriptBlock $GuestList }
     'guest-read' {
       $vm = Get-OwnVm $a
-      $j = @{ paths = @($a.paths); maxBytes = [long]$a.maxBytes; maxTotalBytes = [long]$a.maxTotalBytes }
+      $j = & $GuestReadArgs $a
       Invoke-Command -VMId $vm.Id -Credential (Cred $a.cred) -ScriptBlock $GuestRead -ArgumentList $j
     }
     'remove-vm' {

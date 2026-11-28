@@ -4,6 +4,19 @@ What each release changed, by server. A release is one tag, `v<version>` ([RELEA
 keeps its own version in `servers/<name>/meta.json`. Releases before 1.8.0 are on the
 [releases page](https://github.com/Suremise/combwork-mcp/releases).
 
+## Unreleased
+
+### hyper-v
+
+- `vm_read_out` read a Windows guest's files from their start whatever the `offset`, and so returned wrong bytes
+  under headers naming the right range: an `offset` read gave the file's first bytes, and a read of more than 2 MB
+  (which the helper makes in 2 MB calls, each from an offset) repeated them, so a file read whole past 2 MB, or the
+  second and later of several files in one call, came back wrong. `hv.ps1` left `offset` out of what it passed the
+  guest. Now each guest read is checked before any of it is returned: from the offset asked, as many bytes as the guest
+  read, and matching the SHA-256 the guest takes of them (a Linux VM's dispatcher sends one too; one built before this
+  is checked for its offset and length). A read that doesn't match fails, naming the file, and returns none of it.
+  Rerun setup (`setup\install.cmd`) to get the fix: it is in the helper (MC-1600).
+
 ## 1.10.0
 
 ### hyper-v 5.2.0 (from 5.1.0)
