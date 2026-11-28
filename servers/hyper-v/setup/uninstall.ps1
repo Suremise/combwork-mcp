@@ -197,7 +197,12 @@ $expected = (Get-LauncherCommand $launcherText).b64
 $inventoryFile = Join-Path $state 'inventory.txt'
 function Get-KeyValue([string]$name) { $k = $HKLM.OpenSubKey($keyPath); if (-not $k) { return $null }; try { return $k.GetValue($name) } finally { $k.Dispose() } }
 function Test-KeyHere { $k = $HKLM.OpenSubKey($keyPath); if ($k) { $k.Dispose(); return $true }; return $false }
-function Get-HostSwitch { @(Get-VMSwitch -Name 'hvmcp-host' -ErrorAction SilentlyContinue | Where-Object { $_.Name -ceq 'hvmcp-host' -and $_.SwitchType -eq 'Internal' -and [string]$_.Notes -match '^hvmcp:host:[0-9a-f]{32}$' }) }
+# MC-1601: policy.json's hostNetwork, read once here (a remove deletes the state folder before the leftover check), so
+# setup's switch is recognised by its Id too when its Notes were lost (acl.ps1 Select-SetupHostSwitch).
+$hostNetwork = $null
+$policyFile = Join-Path $state 'policy.json'
+if (Test-Path -LiteralPath $policyFile) { try { $hostNetwork = (Get-Content -Raw -LiteralPath $policyFile | ConvertFrom-Json).hostNetwork } catch { $hostNetwork = $null } }
+function Get-HostSwitch { @(Select-SetupHostSwitch @(Get-VMSwitch -Name 'hvmcp-host' -ErrorAction SilentlyContinue) $hostNetwork | ForEach-Object { $_.Switch }) }
 function Show-Inventory {
   if (Test-Path -LiteralPath $inventoryFile) { Write-Host ''; Get-Content -LiteralPath $inventoryFile | ForEach-Object { Write-Host "  $_" }; Write-Host '' }
   else { Step "No recorded inventory ($inventoryFile isn't there)." }
@@ -249,7 +254,8 @@ $X = @{
     Invoke-Teardown -Mode $m -State $state -Install $install -Root $HKLM -KeyPath $keyPath `
       -Trusted $trustedKey -RootOwners @($SYSTEM, $ADMINS) -Who @($SYSTEM, $ADMINS, $runnerSid) -Ops $ops -WhatIf:$w
   }
-  # MC-1556: setup's host-mode switch (its name and the Notes setup wrote, never the name alone), with this PC's address
+  # MC-1556: setup's host-mode switch (its name and the Notes setup wrote, or MC-1601 the Id policy.json records; never
+  # the name alone), with this PC's address
   # on it, in both modes (setup makes it again).
   HostSwitches = { (Get-HostSwitch).Count }
   RemoveHostSwitches = { foreach ($x in (Get-HostSwitch)) { Remove-VMSwitch -VMSwitch $x -Force; Step "Host-mode switch hvmcp-host removed (and this PC's address on it)." } }

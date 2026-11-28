@@ -37,6 +37,17 @@ New-NetFirewallRule -DisplayName 'hyper-v MCP host mode: TCP 11434' -Direction I
 and the service must listen beyond localhost (for Ollama, `OLLAMA_HOST` set to `10.137.42.1:11434` or `0.0.0.0:11434`).
 Open a port only for a service you're happy for test code to call.
 
+**How setup knows its switch.** Setup writes `hvmcp:host:<token>` into the switch's Notes when it makes `hvmcp-host`,
+and records the switch's Id in `policy.json` (`hostNetwork.switchId`, admin-only). A rerun and uninstall take an
+`hvmcp-host` as setup's when it is internal and carries those Notes, or (MC-1601) when its Notes are empty and its Id is
+the one `policy.json` records: setup then writes its Notes again. Any other switch of that name is refused (setup) or
+left alone (uninstall), never taken by its name. The helper itself finds the switch by its Id only, so lost Notes never
+stopped a host-mode start. Lost Notes were seen once, on 28 Nov 2026: the switch made by setup on 23 Nov had empty Notes.
+Its Hyper-V switch log (`Microsoft-Windows-Hyper-V-VmSwitch-Operational`) records no change to the switch between its
+creation and the next setup run. The PC restarted three times meanwhile, and installed only Defender definitions and
+Store apps. What cleared them isn't known: perhaps Hyper-V not keeping an internal switch's Notes across a restart, but
+that wasn't reproduced.
+
 **Internet modes.** Test code in the VM can download things and talk to any internet service, as you could from this
 PC. Use them for builds that need it, and still keep real sign-ins and tokens out of the VM.
 

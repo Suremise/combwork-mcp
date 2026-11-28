@@ -275,8 +275,10 @@ $wantHost = $netMode -ne 'none' # every mode above none includes host
 $subnet = if ($HostSubnet) { $HostSubnet } elseif ($curPolicy -and $curPolicy.hostNetwork) { [string]$curPolicy.hostNetwork.subnet } else { '10.137.42.0/24' }
 $hostSwName = 'hvmcp-host'
 $hostSw = @(Get-VMSwitch -Name $hostSwName -ErrorAction SilentlyContinue | Where-Object { $_.Name -ceq $hostSwName })
-$ourHostSw = @($hostSw | Where-Object { $_.SwitchType -eq 'Internal' -and [string]$_.Notes -match '^hvmcp:host:[0-9a-f]{32}$' }) | Select-Object -First 1
-if ($hostSw.Count -and -not $ourHostSw) { throw "A switch named $hostSwName exists that setup didn't make (it isn't internal, or its Notes aren't setup's): rename or remove it, then run this again. Nothing was changed." }
+# MC-1601: by setup's Notes, or (Notes lost) by the Id policy.json's hostNetwork records (acl.ps1 Select-SetupHostSwitch).
+$hostSel = @(Select-SetupHostSwitch $hostSw $(if ($curPolicy) { $curPolicy.hostNetwork } else { $null })) | Select-Object -First 1
+$ourHostSw = if ($hostSel) { $hostSel.Switch } else { $null }
+if ($hostSw.Count -and -not $ourHostSw) { throw "A switch named $hostSwName exists that setup didn't make (it isn't internal, or its Notes aren't setup's and its Id isn't the one policy.json records): rename or remove it, then run this again. Nothing was changed." }
 # This PC's adapter for a switch (by the switch's id), or $null.
 function Get-HostAdapter($switchId) {
   $m = Get-VMNetworkAdapter -ManagementOS -ErrorAction SilentlyContinue | Where-Object { ([string]$_.SwitchId).ToLower() -eq ([string]$switchId).ToLower() } | Select-Object -First 1
@@ -416,6 +418,13 @@ if ($wantHost) {
   if (-not $ourHostSw) {
     $tok = -join ((1..16) | ForEach-Object { '{0:x2}' -f (Get-Random -Maximum 256) })
     $ourHostSw = New-VMSwitch -Name $hostSwName -SwitchType Internal -Notes "hvmcp:host:$tok"
+  } elseif ($hostSel.LostNotes) {
+    # MC-1601: setup's own switch (its Id is policy.json's) whose Notes were cleared: written again, and read back.
+    $tok = -join ((1..16) | ForEach-Object { '{0:x2}' -f (Get-Random -Maximum 256) })
+    Set-VMSwitch -VMSwitch $ourHostSw -Notes "hvmcp:host:$tok"
+    $ourHostSw = Get-VMSwitch -Id $ourHostSw.Id
+    if ([string]$ourHostSw.Notes -ne "hvmcp:host:$tok") { throw "Setup's switch $hostSwName ($($ourHostSw.Id)) had lost its Notes, and writing them again didn't take: run setup again." }
+    Step "Host mode: setup's switch $hostSwName ($($ourHostSw.Id)) had lost its Notes; they are written again."
   }
   $hif = $null
   $t = (Get-Date).AddSeconds(30)
