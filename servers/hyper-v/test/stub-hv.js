@@ -762,10 +762,16 @@ function run(s, op, a) {
         const left = a.maxTotalBytes - total
         if (left <= 0) break
         const buf = Buffer.from(v, 'base64')
-        const off = i === 0 ? (a.offset || 0) : 0
+        // MC-1600: readIgnoresOffset reads from the file's start whatever the offset (as hv.ps1's dispatcher did before
+        // it, dropping offset), naming the offset it read from. readCorrupt flips a byte of what is sent
+        // after it was hashed (bytes changed on the way); readNoHash leaves out the SHA-256.
+        const off = i === 0 && !s.readIgnoresOffset ? (a.offset || 0) : 0
         const take = Math.max(0, Math.min(Math.min(buf.length, a.maxBytes) - off, left))
         total += take
-        files.push({ path: p, size: buf.length, offset: off, cut: off + take < buf.length, data: buf.subarray(off, off + take).toString('base64') })
+        const piece = Buffer.from(buf.subarray(off, off + take))
+        const sha256 = crypto.createHash('sha256').update(piece).digest('hex')
+        if (s.readCorrupt && piece.length) piece[piece.length - 1] ^= 0xff
+        files.push({ path: p, size: buf.length, offset: off, bytes: take, ...(s.readNoHash ? {} : { sha256 }), cut: off + take < buf.length, data: piece.toString('base64') })
       }
       s.readCalls = [...(s.readCalls || []), { paths: a.paths.length, offset: a.offset || 0, maxBytes: a.maxBytes, maxTotalBytes: a.maxTotalBytes, bytes: total }]
       return { files }

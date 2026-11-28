@@ -145,6 +145,8 @@ with open(os.path.join(root, 'out/logs/b.log'), 'w') as f:
     f.write('abc')
 r = call(root, {'op': 'read', 'paths': ['logs/a.log', 'logs/b.log'], 'offset': 3, 'maxBytes': 8, 'maxTotalBytes': 100})['result']
 ok([(x['path'], x['offset'], x['cut'], base64.b64decode(x['data'])) for x in r['files']] == [('logs/a.log', 3, True, b'34567'), ('logs/b.log', 0, False, b'abc')], 'read from an offset: %r' % r)
+# MC-1600: each names the bytes it read and their SHA-256, so the helper can check them.
+ok([(x['bytes'], x['sha256']) for x in r['files']] == [(5, hashlib.sha256(b'34567').hexdigest()), (3, hashlib.sha256(b'abc').hexdigest())], 'bytes and SHA-256 of each: %r' % r)
 r = call(root, {'op': 'read', 'paths': ['logs/a.log'], 'offset': 7, 'maxBytes': 100, 'maxTotalBytes': 2})['result']
 ok([(x['offset'], x['cut'], base64.b64decode(x['data'])) for x in r['files']] == [(7, True, b'78')], 'an offset, cut by the total: %r' % r)
 r = call(root, {'op': 'read', 'paths': ['logs/a.log'], 'offset': 10, 'maxBytes': 100, 'maxTotalBytes': 100})['result']

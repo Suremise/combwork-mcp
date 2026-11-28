@@ -149,7 +149,8 @@ right).
     `Copy-VMFile` needs Guest Services, one file per call; and the service account can't (and shouldn't) read your
     profile.
 - **Out:** `vm_read_out` reads in the guest, in bounded chunks, and returns the bytes as data. Nothing is written to
-  host disk, so there's no host-side link to follow.
+  host disk, so there's no host-side link to follow. Each chunk is checked against what the guest says it read (its
+  offset, its length and its SHA-256) before any of it is returned; a mismatch fails the read (MC-1600).
 - **Between runs:** PowerShell Direct sessions are per call, and Guest Services stays off, so no channel stays open.
   A sync is a copy too, by the same route: no share is opened for a warm session, so none can be left open.
 

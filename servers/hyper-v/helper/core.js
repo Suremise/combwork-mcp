@@ -126,6 +126,26 @@ const CLEANUP_MS = 60_000
 const hex = n => crypto.randomBytes(n).toString('hex')
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex')
+
+/**
+ * MC-1600: one file's piece of a guest-read, as bytes, refused unless it is what the guest says it read: from the
+ * offset asked for (from), as many bytes as it counted and, where the guest hashed them (hashed: required), with their
+ * SHA-256. A guest that read from elsewhere, or bytes changed on the way, fail the read rather than come back under a
+ * header naming a range they aren't.
+ */
+function checkedPiece(f, from, { hashed = false } = {}) {
+  const buf = Buffer.from(f.data, 'base64')
+  const bad = why => new Error(`${f.path} couldn't be read reliably from the guest (${why}): nothing of it was returned. Read it again; if this keeps happening, report it.`)
+  if (buf.toString('base64') !== f.data) throw bad('its data was not valid base64')
+  if ((f.offset ?? 0) !== from) throw bad(`the guest read from byte ${f.offset}, not ${from}`)
+  if (f.bytes !== undefined && f.bytes !== buf.length) throw bad(`the guest read ${f.bytes} bytes and ${buf.length} arrived`)
+  if (hashed && typeof f.sha256 !== 'string') throw bad('the guest named no SHA-256 for the bytes it read')
+  if (typeof f.sha256 === 'string' && f.sha256.toLowerCase() !== sha256(buf)) throw bad("the bytes that arrived don't match the SHA-256 of those the guest read")
+  // Bytes past the file's end can't be its bytes. An empty piece at or past the end is no read (readOut's offset past
+  // the end, or a file that shrank before this piece was read): nothing comes back, and that is no error.
+  if (buf.length && Number.isFinite(f.size) && from + buf.length > f.size) throw bad(`bytes ${from}-${from + buf.length} are past its end (${f.size})`)
+  return buf
+}
 /**
  * MC-1577: a guest setup script's text, from its file's bytes: UTF-8 (with or without its BOM), or UTF-16 LE or BE
  * marked by its BOM (as Windows PowerShell's Out-File writes it). Anything that doesn't decode cleanly, or holds a NUL,
@@ -386,10 +406,10 @@ class Helper {
       for (const f of files) {
         const i = paths.indexOf(f.path, at)
         if (i < 0) continue
-        const buf = Buffer.from(f.data, 'base64')
         const from = i === 0 ? offset : 0
+        const buf = checkedPiece(f, from, { hashed: true })
         const prev = got[got.length - 1]
-        if (from > 0 && prev && prev.path === f.path && prev.next === from) { prev.parts.push(buf); prev.next += buf.length; prev.size = f.size; prev.cut = !!f.cut } else got.push({ path: f.path, size: f.size, cut: !!f.cut, parts: [buf], next: from + buf.length })
+        if (from > 0 && prev && prev.path === f.path && prev.next === from) { prev.parts.push(buf); prev.next += buf.length; prev.size = f.size; prev.cut = !!f.cut } else got.push({ path: f.path, size: f.size, offset: from, cut: !!f.cut, parts: [buf], next: from + buf.length })
         total += buf.length
         last = { i, end: from + buf.length, want: Math.min(f.size, args.maxBytes), grew: buf.length > 0 }
         at = i + 1
@@ -399,7 +419,8 @@ class Helper {
       // nothing (it shrank meanwhile). Otherwise, the files after it.
       if (last.end < last.want && last.grew) { paths = paths.slice(last.i); offset = last.end } else { paths = paths.slice(last.i + 1); offset = 0 }
     }
-    return { files: got.map(f => ({ path: f.path, size: f.size, cut: f.cut, data: Buffer.concat(f.parts).toString('base64') })) }
+    // Each piece was checked against the guest's SHA-256 (checkedPiece); the whole is named by its own, for readOut's check.
+    return { files: got.map(f => { const buf = Buffer.concat(f.parts); return { path: f.path, size: f.size, offset: f.offset, cut: f.cut, bytes: buf.length, sha256: sha256(buf), data: buf.toString('base64') } }) }
   }
   /**
    * MC-1596: the PowerShell this helper runs hv.ps1 under (host.config's powershell= in the service, the launchers'
@@ -2375,13 +2396,15 @@ class Helper {
       // The guest counts maxBytes from each file's start, so an offset is added to the first file's (as hv.ps1 does).
       const r = chosen.length && !past
         ? await this.guestCall(vm, 'guest-read', { ...this.ident(vm), cred: creds.admin, paths: chosen.map(f => f.path), offset, maxBytes: offset + Math.min(maxBytes, maxTotalBytes), maxTotalBytes }, this.forLease(lease))
-        : { files: past ? [{ path: chosen[0].path, size: chosen[0].size, data: '' }] : [] }
+        : { files: past ? [{ path: chosen[0].path, size: chosen[0].size, offset, data: '' }] : [] }
       let total = 0
       const got = []
       for (const [i, f] of (Array.isArray(r.files) ? r.files : []).entries()) {
         if (!f || typeof f.path !== 'string' || typeof f.data !== 'string') continue
         const from = i === 0 ? offset : 0
-        const buf = Buffer.from(f.data, 'base64').subarray(0, Math.max(0, Math.min(maxBytes, maxTotalBytes - total)))
+        // MC-1600: what the guest read is checked before any of it is returned (from the offset asked, whole, and
+        // matching the guest's SHA-256 where it gave one: always for Windows, a Linux dispatcher from MC-1600 on).
+        const buf = checkedPiece(f, from).subarray(0, Math.max(0, Math.min(maxBytes, maxTotalBytes - total)))
         total += buf.length
         got.push({ path: f.path, size: f.size, offset: from, cut: from + buf.length < f.size, data: buf })
         if (total >= maxTotalBytes) break
@@ -4177,4 +4200,4 @@ function describePlan(plan, digest, approve, T, reasons = ['approval']) {
   return lines.join('\n')
 }
 
-module.exports = { Helper, canonical, baselineProblem, expiry, licenceOf, diagSummary, diagLine, keyOf, ancestorClash, decodeScript, PLAN_ID_RE, PROTOCOL, GUEST_SCRIPT_MAX, READ_TOTAL_MAX, REPLY_BUDGET, REPLY_HARD_MAX, RUN_INLINE_CHARS, RUN_PART_BYTES, READ_PART_BYTES }
+module.exports = { Helper, canonical, baselineProblem, expiry, licenceOf, diagSummary, diagLine, keyOf, ancestorClash, decodeScript, PLAN_ID_RE, PROTOCOL, GUEST_SCRIPT_MAX, READ_TOTAL_MAX, REPLY_BUDGET, REPLY_HARD_MAX, RUN_INLINE_CHARS, RUN_PART_BYTES, READ_PART_BYTES, checkedPiece }

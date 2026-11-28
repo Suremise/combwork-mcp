@@ -261,6 +261,11 @@ node --test test\units.test.js test\leases.test.js test\sessions.test.js test\gu
   result that doesn't fit beside this call's reply is kept for `vm_wait`, this call's result given and its run run once.
   `linux.test.js` reads a Linux guest from an offset, and from a dispatcher built before MC-1597 (from the start, the
   front dropped; past 96 MB refused); `guest_py_check.py` the dispatcher's read from an offset on a real tree.
+- `readintegrity.test.js` (MC-1600): `vm_read_out`'s bytes against SHA-256 hashes of the files: `hv.ps1`'s
+  `$GuestReadArgs` and `$GuestRead` for real (Windows PowerShell 5.1), driven by the helper's `readParts`, across the
+  2 MB boundary, from offsets and four files in one call; through `server.js` against the stub, each part's header
+  naming exactly the bytes it carries; and a guest that reads from the wrong offset, bytes changed on the way or no
+  hash, each failing the read with none of the file sent.
 - `persistent.test.js` (MC-1582): a persistent VM's plan and journal (only the VMs it builds), its approval text and
   `vm_status`; plain acquires never get it, a named one does, with no work-session cap but `maxLeaseMinutes` per
   renewal; its state kept through stop, a plain start, release and the next lease, each a park and never a restore;

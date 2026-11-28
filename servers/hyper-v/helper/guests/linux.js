@@ -133,7 +133,7 @@ class LinuxDriver {
     const whole = await this.dispatch(vm, { ...req, paths: a.paths.slice(0, 1), maxTotalBytes: offset + a.maxTotalBytes }, opts)
     return { files: (whole.files || []).slice(0, 1).map(f => {
       const data = Buffer.from(f.data, 'base64').subarray(offset)
-      return { ...f, offset, cut: offset + data.length < f.size, data: data.toString('base64') }
+      return { ...f, offset, bytes: data.length, sha256: undefined, cut: offset + data.length < f.size, data: data.toString('base64') }
     }) }
   }
 
