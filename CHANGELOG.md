@@ -4,9 +4,15 @@ What each release changed, by server. A release is one tag, `v<version>` ([RELEA
 keeps its own version in `servers/<name>/meta.json`. Releases before 1.8.0 are on the
 [releases page](https://github.com/Suremise/combwork-mcp/releases).
 
-## Unreleased
+## 1.11.0
 
-### hyper-v
+### hyper-v 5.3.0 (from 5.2.0)
+
+A minor version: a fix for `vm_read_out`, and setup asks before it ends leases. Rerun setup (`setup\install.cmd`, the
+same line, in an admin terminal) to get the fix: it is in the helper, and without the rerun an `offset` read, or one
+past 2 MB, still returns wrong bytes. This rerun already asks before restarting the helper, but a 5.2.0 helper lists
+only the leased VMs, not who holds them. See [upgrading.md](servers/hyper-v/docs/upgrading.md) ("From 5.2.0 to
+5.3.0").
 
 - A setup rerun (`setup\install.cmd`) restarts the helper, which ends every agent's lease and run in progress, and
   whoever ran it had no way to know. Now, before it changes anything, setup lists the helper's active leases (the VM,
@@ -28,6 +34,8 @@ keeps its own version in `servers/<name>/meta.json`. Releases before 1.8.0 are o
   `policy.json` records. A rerun refused it before ("A switch named hvmcp-host exists that setup didn't make"), and
   uninstall left it behind. Setup writes the Notes again. Any other switch of that name is still refused. See
   [network.md](servers/hyper-v/docs/network.md) ("How setup knows its switch") for what was seen (MC-1601).
+
+ollama, trilium and windows-sandbox are unchanged (1.4.0, 1.2.0, 1.3.0).
 
 ## 1.10.0
 
