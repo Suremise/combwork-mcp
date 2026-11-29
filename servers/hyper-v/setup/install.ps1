@@ -83,19 +83,6 @@ $ProgressPreference = 'SilentlyContinue'
 function Step($m) { Write-Host "- $m" }
 # Whether the helper's pipe exists, by listing the pipes (opening one would count as a client).
 function PipeOpen { return [bool]([IO.Directory]::GetFiles('\\.\pipe\') | Where-Object { $_ -ieq '\\.\pipe\hyperv-mcp' }) }
-# One request to the helper over its pipe (Administrators may open it): its reply, or a throw.
-function Invoke-Helper([string]$op, $hvArgs = @{}) {
-  $pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'hyperv-mcp', [IO.Pipes.PipeDirection]::InOut)
-  $pipe.Connect(10000)
-  try {
-    $w = New-Object IO.StreamWriter($pipe, (New-Object Text.UTF8Encoding $false)); $w.AutoFlush = $true; $w.NewLine = "`n"
-    $r = New-Object IO.StreamReader($pipe, [Text.Encoding]::UTF8)
-    $w.WriteLine((@{ id = 1; op = $op; args = $hvArgs } | ConvertTo-Json -Compress -Depth 5))
-    $ans = $r.ReadLine() | ConvertFrom-Json
-    if (-not $ans.ok) { throw "helper: $($ans.error)" }
-    return $ans.result
-  } finally { $pipe.Dispose() }
-}
 
 $me = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run this in an admin terminal (Run as administrator).' }
@@ -112,7 +99,7 @@ Assert-NoTeardown ([Microsoft.Win32.Registry]::LocalMachine) 'SOFTWARE\hyperv-mc
 # MC-1602 leases begin
 $helperLeases = Read-HelperLeases ([string](Get-Service 'HyperVMcp' -ErrorAction SilentlyContinue).Status) {
   if (-not (PipeOpen)) { throw 'the service is running but its pipe isn''t open (the helper may be starting, or stuck)' }
-  Invoke-Helper 'status'
+  Read-HelperStatus
 }
 if (-not (Confirm-HelperRestart $helperLeases -Force:$Force -CanAsk (Test-CanAsk) -Ask { param($q) Read-Host $q } -Say { param($m) Step $m } -Describe { param($id) Get-ClientName $id })) {
   Step 'Nothing was changed: the helper keeps running, with its leases. Run setup again when they have ended (or pass -Force).'

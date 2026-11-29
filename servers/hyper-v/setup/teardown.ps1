@@ -373,17 +373,40 @@ function Invoke-Teardown {
 # ---- MC-1602: the helper's leases, before setup restarts or uninstall stops it ----
 # Restarting the helper is safe for the pool (every VM restored, every lease void) but ends each agent's lease and run
 # in progress. So setup reads them first, the way the helper already allows (its pipe's read-only status op; nothing
-# is written), lists them and asks once. Tested in test\units.test.js: install.ps1's own block,
-# with a real helper's status reply.
+# is written), lists them and asks once. Tested in test\restartcheck.test.js: install.ps1's own block, with a real
+# helper's status reply, and Read-HelperStatus against a pipe that never answers.
 
-# What a helper holds: { running, known, why, leases[], job, older }. $Service: the service's status ('Running',
+# The helper's status over its pipe (Administrators may open it), bounded: the connection within $TimeoutMs, and the
+# reply within $TimeoutMs of the request, else a throw (the connection closed). Overlapped I/O, so closing the pipe
+# ends a read still waiting. Only the read-only status op.
+function Read-HelperStatus([int]$TimeoutMs = 15000, [string]$PipeName = 'hyperv-mcp') {
+  $pipe = New-Object IO.Pipes.NamedPipeClientStream('.', $PipeName, [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
+  try {
+    try { $pipe.Connect($TimeoutMs) } catch { throw "its pipe didn't accept a connection within $([int]($TimeoutMs / 1000)) s" }
+    $w = New-Object IO.StreamWriter($pipe, (New-Object Text.UTF8Encoding $false)); $w.AutoFlush = $true; $w.NewLine = "`n"
+    $r = New-Object IO.StreamReader($pipe, [Text.Encoding]::UTF8)
+    # A task's failure (the pipe broken or closed) by its own message, not "One or more errors occurred".
+    $done = { param($task) try { $task.Wait($TimeoutMs) } catch { throw "the connection failed ($($_.Exception.GetBaseException().Message.Trim()))" } }
+    $send = $w.WriteLineAsync((@{ id = 1; op = 'status'; args = @{} } | ConvertTo-Json -Compress -Depth 5))
+    if (-not (& $done $send)) { throw "it didn't take the status request within $([int]($TimeoutMs / 1000)) s" }
+    $read = $r.ReadLineAsync()
+    if (-not (& $done $read)) { throw "it didn't answer within $([int]($TimeoutMs / 1000)) s (it may be busy or stuck)" }
+    if ($null -eq $read.Result) { throw 'it closed the connection without answering' }
+    $ans = $read.Result | ConvertFrom-Json
+    if (-not $ans.ok) { throw "helper: $($ans.error)" }
+    return $ans.result
+  } finally { $pipe.Dispose() }
+}
+
+# What a helper holds: { installed, known, why, leases[], job, older }. $Service: the service's status ('Running',
 # 'Stopped', ...; '' when there is none); $Status: returns the helper's status reply (throws when it can't be read).
-# A stopped or missing service holds nothing: no lease outlives the helper. Anything else that can't be read is
-# unknown, never none.
+# No service (a first install, or direct mode): nothing to end, no question. An installed service that is stopped,
+# or one whose status can't be read, is unknown, never none: it is said so and asked about.
 function Read-HelperLeases([string]$Service, [scriptblock]$Status) {
-  $r = [pscustomobject]@{ running = $false; known = $true; why = $null; leases = @(); job = $null; older = $false }
-  if (-not $Service -or $Service -eq 'Stopped') { return $r }
-  $r.running = $true
+  $r = [pscustomobject]@{ installed = $false; known = $true; why = $null; leases = @(); job = $null; older = $false }
+  if (-not $Service) { return $r }
+  $r.installed = $true
+  if ($Service -eq 'Stopped') { $r.known = $false; $r.why = 'the helper''s service is stopped, so it can''t be asked'; return $r }
   try { $st = & $Status } catch { $r.known = $false; $r.why = $_.Exception.Message; return $r }
   if (-not $st -or -not $st.data) { $r.known = $false; $r.why = 'its status reply had no data'; return $r }
   $r.job = if ($st.data.job) { [string]$st.data.job } else { $null }
@@ -442,7 +465,7 @@ function Test-CanAsk {
 # The one question before setup restarts the helper: $true to go on, $false when the answer is no (nothing has
 # changed). Nothing held: $true, no question. -Force: listed, then $true. Can't ask (-CanAsk $false): throws.
 function Confirm-HelperRestart($Report, [switch]$Force, [bool]$CanAsk, [scriptblock]$Ask, [scriptblock]$Say, [scriptblock]$Describe = { param($id) $null }) {
-  if (-not $Report.running) { return $true }
+  if (-not $Report.installed) { return $true }
   if ($Report.known -and -not @($Report.leases).Count -and -not $Report.job) { return $true }
   if ($Report.known) {
     & $Say 'The helper is in use: restarting it ends these leases and their runs (the pool itself is safe: every VM is restored).'

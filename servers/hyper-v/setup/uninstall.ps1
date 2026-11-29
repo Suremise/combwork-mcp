@@ -164,9 +164,9 @@ $ops = @{
     # MC-1602: the helper's leases and runs, which stopping it ends: listed here, so this one answer covers them too.
     $lr = Read-HelperLeases $(if ($Mode -eq 'Direct') { '' } else { [string](Get-Service $svc -ErrorAction SilentlyContinue).Status }) {
       if (-not (PipeOpen)) { throw 'the service is running but its pipe isn''t open (the helper may be starting, or stuck)' }
-      Invoke-Helper 'status'
+      Read-HelperStatus
     }
-    if ($lr.running -and -not $lr.known) {
+    if ($lr.installed -and -not $lr.known) {
       Write-Host "The helper's leases couldn't be read ($($lr.why)): there may be leases and runs in progress that uninstalling (it stops the helper) would end." -ForegroundColor Yellow
     } elseif (@($lr.leases).Count -or $lr.job) {
       Write-Host 'The helper is in use: uninstalling stops it, which ends these leases and their runs:' -ForegroundColor Yellow

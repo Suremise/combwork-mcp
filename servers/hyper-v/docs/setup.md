@@ -62,9 +62,10 @@ Setup's options, its storage rules, direct mode and the installed files. Part of
    lost. So, before it changes anything, setup reads the helper's leases (through its pipe's read-only status) and,
    if there are any, lists each one (the VM, its project, connection and client process, since when, and whether a
    run is in progress), then asks `Restarting the helper ends these leases and their runs. Continue? [y/N]`. `N`, or
-   Enter, changes nothing and says so (exit code 1); `y` goes on. With no leases it asks nothing. If the service is
-   running but the leases can't be read (its pipe isn't open, say), setup says so and asks the same question: it
-   never takes that as none. `-Force` goes on without asking (for unattended use: the leases are still listed), and
+   Enter, changes nothing and says so (exit code 1); `y` goes on. With no leases, or no service yet (a first
+   install, or direct mode), it asks nothing. If the leases can't be read (the service is stopped, its pipe isn't
+   open, or the helper doesn't answer within 15 s), setup says so and asks the same question: it never takes that as
+   none. `-Force` goes on without asking (for unattended use: the leases are still listed), and
    a session that can't answer (`-NonInteractive`, or input redirected) without `-Force` is refused, with nothing
    changed. A helper from before this release lists the leased VMs from its status lines, without who holds them.
 3. Add the server to your client, with `HYPERV_MCP_ENABLED=1`:
