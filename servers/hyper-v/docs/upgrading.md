@@ -102,3 +102,15 @@ else to do.**
 - With it: `vm_read_out`'s `offset` reads a big file in parts, and `vm_status` names the PowerShell the helper runs
   `hv.ps1` under. A Linux VM built before this reads from an offset up to 96 MB into a file; past that, rebuild it.
 - From 5.0.0 straight to 5.2.0: one rerun covers both; follow "From 5.0.0 to 5.1.0" above too.
+
+**From 5.2.0 to 5.3.0 (read integrity, MC-1600; setup's switch, MC-1601; lease warning, MC-1602): rerun setup to get
+the fix.**
+- The `vm_read_out` fix is in the helper: without the rerun, the 5.2.0 helper still reads a Windows guest's files from
+  their start whatever the `offset`, so an `offset` read, or a read past 2 MB, returns wrong bytes. With it, each guest
+  read is checked against the guest's SHA-256 before any of it is returned, and a read that doesn't match fails.
+- The rerun (the same line) keeps every setting and the pool's VMs, images and checkpoints. Before it changes
+  anything it now lists the helper's active leases and asks `Continue? [y/N]`, since restarting the helper ends them:
+  on this first rerun the 5.2.0 helper lists only the leased VMs, not who holds them. `-Force` goes on without asking.
+- A Linux VM built before this sends no SHA-256 with its reads: the helper checks their offset and length only.
+  Rebuild it to have its reads checked in full.
+- From 5.1.0 straight to 5.3.0: one rerun covers both; follow "From 5.1.0 to 5.2.0" above too.
