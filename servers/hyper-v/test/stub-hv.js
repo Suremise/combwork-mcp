@@ -632,7 +632,7 @@ function run(s, op, a) {
     }
     // Runs (MC-1510): started (session 0) or published (interactive) in one call, then polled; a timeout's kill by PID.
     // A run's outcome is worked out when it finishes, by its command: "sleep" never finishes; "slow <k>" finishes on its
-    // k-th poll; "fast" has finished before its start could read its creation time; "hang <file> <ms> <pid file>" blocks
+    // k-th poll; "gate <file>" once the file exists; "fast" has finished before its start could read its creation time; "hang <file> <ms> <pid file>" blocks
     // the poll that finishes it (its PID recorded) for ms, then writes the file: a killed poll never does.
     // state.killMismatch: the PID at the kill is no longer the run's process; state.interactiveGate: the publish waits.
     // state.startDelayMs / publishDelayMs: a slow start or publish; state.pollDelayOnceMs: the next poll hangs that long.
@@ -699,6 +699,8 @@ function run(s, op, a) {
       const [cmd, ...rest] = run.command.replace(/^﻿/, '').split(' ') // MC-1577: a .ps1 setup script's BOM
       if (run.killed || cmd === 'sleep') return { ...blank, stdout: 'partial\r\n', done: false, pending: false }
       if (cmd === 'slow' && run.polls < Number(rest[0])) return { ...blank, done: false, pending: false }
+      // MC-1602: "gate <file>" finishes only once the test has made the file (a run held in progress on purpose).
+      if (cmd === 'gate') return fs.existsSync(rest.join(' ')) ? { ...blank, done: true, exitCode: 0, stdout: 'gate done\r\n' } : { ...blank, done: false, pending: false }
       const put = (p, t) => { vm.disk[p.includes(':') ? p : `C:\\out\\${p}`] = Buffer.from(t).toString('base64') }
       const ok = (o = {}) => { run.result = { ...blank, done: true, exitCode: 0, ...o }; return run.result }
       // MC-1597: the most output a stream may be, all control characters (six bytes each as sent), after N polls.

@@ -45,6 +45,10 @@
 # It is idempotent: run it again to update the helper or change the policy. It keeps an existing pool and its state,
 # and every setting not passed (MC-1592: -DiskFolder too, so a rerun needs no options); it says which it kept and changed.
 # It never enables Windows features or restarts the PC: if Hyper-V is off, it says how to turn it on and stops.
+# MC-1602: a rerun restarts the helper, which ends every agent's lease and run in progress. Before it changes anything,
+# setup reads the helper's leases (its pipe's read-only status) and, if there are any (or they can't be read), lists
+# them and asks "Continue? [y/N]": no (or Enter) changes nothing. -Force goes ahead without asking; a non-interactive
+# session without -Force is refused, with nothing changed.
 param(
   [string[]]$DiskFolder = @(),
   [string]$User = [Security.Principal.WindowsIdentity]::GetCurrent().Name,
@@ -68,7 +72,8 @@ param(
   [string]$ProjectsFile = '',
   [string]$ProductKeyFile = '',
   [string]$LinuxTransport = 'HvSocket',
-  [ValidateSet('', 'WithinCaps', 'Each')][string]$ApprovePoolChanges = ''
+  [ValidateSet('', 'WithinCaps', 'Each')][string]$ApprovePoolChanges = '',
+  [switch]$Force # MC-1602: restart a helper in use (its leases listed) without asking, for unattended use
 )
 $ErrorActionPreference = 'Stop'
 # Runs under Windows PowerShell 5.1 or PowerShell 7 (MC-1575). Under 5.1 started from a PowerShell 7 window, it
@@ -90,6 +95,17 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 $engine = Get-SetupEngine
 # No install while an uninstall is unfinished (no helper may start during one).
 Assert-NoTeardown ([Microsoft.Win32.Registry]::LocalMachine) 'SOFTWARE\hyperv-mcp'
+# MC-1602: the helper's leases and runs, before anything changes (teardown.ps1): listed, and one question, when it is in use.
+# MC-1602 leases begin
+$helperLeases = Read-HelperLeases ([string](Get-Service 'HyperVMcp' -ErrorAction SilentlyContinue).Status) {
+  if (-not (PipeOpen)) { throw 'the service is running but its pipe isn''t open (the helper may be starting, or stuck)' }
+  Read-HelperStatus
+}
+if (-not (Confirm-HelperRestart $helperLeases -Force:$Force -CanAsk (Test-CanAsk) -Ask { param($q) Read-Host $q } -Say { param($m) Step $m } -Describe { param($id) Get-ClientName $id })) {
+  Step 'Nothing was changed: the helper keeps running, with its leases. Run setup again when they have ended (or pass -Force).'
+  exit 1
+}
+# MC-1602 leases end
 # MC-1557: a finished keep-pool uninstall's record (KeptPool) ends here: this setup restores the helper for that pool.
 $kpKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\hyperv-mcp')
 if ($kpKey) {

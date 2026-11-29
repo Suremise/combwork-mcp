@@ -56,6 +56,18 @@ Setup's options, its storage rules, direct mode and the installed files. Part of
      `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization\GuestCommunicationServices` (uninstall removes it).
 
    It never enables a Windows feature or restarts the PC. If Hyper-V is off, it says how to turn it on and stops.
+
+   **A rerun while the helper is in use (MC-1602).** A rerun restarts the helper, which ends every agent's lease
+   and any run in progress: the pool is safe (every VM is restored), but the agent's next call fails and its work is
+   lost. So, before it changes anything, setup reads the helper's leases (through its pipe's read-only status) and,
+   if there are any, lists each one (the VM, its project, connection and client process, since when, and whether a
+   run is in progress), then asks `Restarting the helper ends these leases and their runs. Continue? [y/N]`. `N`, or
+   Enter, changes nothing and says so (exit code 1); `y` goes on. With no leases, or no service yet (a first
+   install, or direct mode), it asks nothing. If the leases can't be read (the service is stopped, its pipe isn't
+   open, or the helper doesn't answer within 15 s), setup says so and asks the same question: it never takes that as
+   none. `-Force` goes on without asking (for unattended use: the leases are still listed), and
+   a session that can't answer (`-NonInteractive`, or input redirected) without `-Force` is refused, with nothing
+   changed. A helper from before this release lists the leased VMs from its status lines, without who holds them.
 3. Add the server to your client, with `HYPERV_MCP_ENABLED=1`:
    ```json
    {

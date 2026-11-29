@@ -369,3 +369,121 @@ function Invoke-Teardown {
     if ($key) { $key.Dispose() }
   }
 }
+
+# ---- MC-1602: the helper's leases, before setup restarts or uninstall stops it ----
+# Restarting the helper is safe for the pool (every VM restored, every lease void) but ends each agent's lease and run
+# in progress. So setup reads them first, the way the helper already allows (its pipe's read-only status op; nothing
+# is written), lists them and asks once. Tested in test\restartcheck.test.js: install.ps1's own block, with a real
+# helper's status reply, and Read-HelperStatus against a pipe that never answers.
+
+# The helper's status over its pipe (Administrators may open it), bounded: the connection within $TimeoutMs, and the
+# reply within $TimeoutMs of the request, else a throw (the connection closed). Overlapped I/O, so closing the pipe
+# ends a read still waiting. Only the read-only status op.
+function Read-HelperStatus([int]$TimeoutMs = 15000, [string]$PipeName = 'hyperv-mcp') {
+  $pipe = New-Object IO.Pipes.NamedPipeClientStream('.', $PipeName, [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
+  try {
+    try { $pipe.Connect($TimeoutMs) } catch { throw "its pipe didn't accept a connection within $([int]($TimeoutMs / 1000)) s" }
+    $w = New-Object IO.StreamWriter($pipe, (New-Object Text.UTF8Encoding $false)); $w.AutoFlush = $true; $w.NewLine = "`n"
+    $r = New-Object IO.StreamReader($pipe, [Text.Encoding]::UTF8)
+    # A task's failure (the pipe broken or closed) by its own message, not "One or more errors occurred".
+    $done = { param($task) try { $task.Wait($TimeoutMs) } catch { throw "the connection failed ($($_.Exception.GetBaseException().Message.Trim()))" } }
+    $send = $w.WriteLineAsync((@{ id = 1; op = 'status'; args = @{} } | ConvertTo-Json -Compress -Depth 5))
+    if (-not (& $done $send)) { throw "it didn't take the status request within $([int]($TimeoutMs / 1000)) s" }
+    $read = $r.ReadLineAsync()
+    if (-not (& $done $read)) { throw "it didn't answer within $([int]($TimeoutMs / 1000)) s (it may be busy or stuck)" }
+    if ($null -eq $read.Result) { throw 'it closed the connection without answering' }
+    $ans = $read.Result | ConvertFrom-Json
+    if (-not $ans.ok) { throw "helper: $($ans.error)" }
+    return $ans.result
+  } finally { $pipe.Dispose() }
+}
+
+# Uninstall's HelperStatus (MC-1602 round 2): { vms, job } from $Read (Read-HelperStatus, bounded), or $null, said
+# so, when the helper doesn't answer: then it counts as not running, so a keep-pool uninstall reaches its question
+# (with the lease warning), and a remove refuses as it does for a helper that isn't running (its VMs can't be
+# confirmed removed).
+function Get-HelperSummary([scriptblock]$Read, [scriptblock]$Say) {
+  try { $st = & $Read } catch { & $Say "The helper didn't answer its status ($($_.Exception.Message)): it is treated as not running."; return $null }
+  return [pscustomobject]@{ vms = [int]$st.data.vms; job = $st.data.job }
+}
+
+# What a helper holds: { installed, known, why, leases[], job, older }. $Service: the service's status ('Running',
+# 'Stopped', ...; '' when there is none); $Status: returns the helper's status reply (throws when it can't be read).
+# No service (a first install, or direct mode): nothing to end, no question. An installed service that is stopped,
+# or one whose status can't be read, is unknown, never none: it is said so and asked about.
+function Read-HelperLeases([string]$Service, [scriptblock]$Status) {
+  $r = [pscustomobject]@{ installed = $false; known = $true; why = $null; leases = @(); job = $null; older = $false }
+  if (-not $Service) { return $r }
+  $r.installed = $true
+  if ($Service -eq 'Stopped') { $r.known = $false; $r.why = 'the helper''s service is stopped, so it can''t be asked'; return $r }
+  try { $st = & $Status } catch { $r.known = $false; $r.why = $_.Exception.Message; return $r }
+  if (-not $st -or -not $st.data) { $r.known = $false; $r.why = 'its status reply had no data'; return $r }
+  $r.job = if ($st.data.job) { [string]$st.data.job } else { $null }
+  if ($st.data.PSObject.Properties['leases']) {
+    $r.leases = @(@($st.data.leases) | Where-Object { $_ } | ForEach-Object {
+        [pscustomobject]@{ vm = [string]$_.vm; project = [string]$_.project; connection = [string]$_.connection; pid = $(if ($null -ne $_.pid) { [int]$_.pid } else { $null }); since = [string]$_.since; until = [string]$_.until; vmRunning = [bool]$_.vmRunning; runs = [int]$_.runs }
+      })
+    return $r
+  }
+  # A helper from before MC-1602 (the one a rerun replaces) gives no list: its status lines name each leased VM
+  # ("- <vm>: ..., leased[, running] until <time> (session ..."), though not who holds it.
+  $r.older = $true
+  foreach ($line in @(([string]$st.text) -split "`r?`n")) {
+    if ($line -match '^- ([^:]+): .*[;,] leased((?:, [^,;]+)*) until (\S+) \(session') {
+      $r.leases += [pscustomobject]@{ vm = $Matches[1]; project = $null; connection = $null; pid = $null; since = $null; until = $Matches[3]; vmRunning = ($Matches[2] -match ', running'); runs = $null }
+    }
+  }
+  return $r
+}
+
+# One line per lease (and a pool job), for the list. $Describe: a process id to the client's name, or $null.
+function Format-HelperLeases($Report, [scriptblock]$Describe = { param($id) $null }) {
+  $local = { param($iso) try { ([DateTimeOffset]::Parse($iso, [Globalization.CultureInfo]::InvariantCulture)).ToLocalTime().ToString('yyyy-MM-dd HH:mm') } catch { $iso } }
+  foreach ($l in @($Report.leases)) {
+    $who = if ($Report.older) { 'holder not reported by this older helper' } else {
+      $c = if ($null -ne $l.pid) { $n = & $Describe $l.pid; "client pid $($l.pid)$(if ($n) { " ($n)" })" } else { 'client unknown' }
+      "project $($l.project), connection $($l.connection), $c"
+    }
+    $since = if ($l.since) { "since $(& $local $l.since)" } else { 'since: not reported' }
+    $run = if ($null -eq $l.runs) { if ($l.vmRunning) { 'VM running (whether a run is in progress: not reported)' } else { 'VM not running' } }
+      elseif ($l.runs -gt 0) { "$(if ($l.runs -eq 1) { 'a run' } else { "$($l.runs) runs" }) in progress" }
+      elseif ($l.vmRunning) { 'VM running, no run in progress' } else { 'VM not running' }
+    "  $($l.vm): $who; $since; $run; lease until $(& $local $l.until)"
+  }
+  if ($Report.job) { "  a pool job is in progress: $($Report.job)" }
+}
+
+# The client a lease's process id names, read-only: its process and the one that started it (e.g. node.exe, started by
+# claude.exe). $null when it is gone or can't be read.
+function Get-ClientName([int]$ProcessId) {
+  try {
+    $p = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction Stop
+    if (-not $p) { return $null }
+    $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$p.ParentProcessId)" -ErrorAction SilentlyContinue
+    return "$($p.Name)$(if ($parent) { ", started by $($parent.Name)" })"
+  } catch { return $null }
+}
+
+# Whether this session can answer a question: not -NonInteractive, stdin not redirected, a user's session.
+function Test-CanAsk {
+  if (-not [Environment]::UserInteractive) { return $false }
+  try { if ([Console]::IsInputRedirected) { return $false } } catch { return $false }
+  return -not (@([Environment]::GetCommandLineArgs()) | Where-Object { $_ -match '^[-/]noni' })
+}
+
+# The one question before setup restarts the helper: $true to go on, $false when the answer is no (nothing has
+# changed). Nothing held: $true, no question. -Force: listed, then $true. Can't ask (-CanAsk $false): throws.
+function Confirm-HelperRestart($Report, [switch]$Force, [bool]$CanAsk, [scriptblock]$Ask, [scriptblock]$Say, [scriptblock]$Describe = { param($id) $null }) {
+  if (-not $Report.installed) { return $true }
+  if ($Report.known -and -not @($Report.leases).Count -and -not $Report.job) { return $true }
+  if ($Report.known) {
+    & $Say 'The helper is in use: restarting it ends these leases and their runs (the pool itself is safe: every VM is restored).'
+    foreach ($l in @(Format-HelperLeases $Report $Describe)) { & $Say $l }
+  } else {
+    & $Say "The helper's leases couldn't be read ($($Report.why)): there may be leases and runs in progress that restarting it would end."
+  }
+  if ($Force) { & $Say '-Force: going ahead without asking.'; return $true }
+  if (-not $CanAsk) { throw 'This session can''t answer a question (non-interactive), and the helper may be in use (above): nothing was changed. Run setup in an admin terminal to be asked, or pass -Force to restart the helper anyway.' }
+  $a = [string](& $Ask 'Restarting the helper ends these leases and their runs. Continue? [y/N]')
+  return ($a.Trim() -match '^(y|yes)$')
+}

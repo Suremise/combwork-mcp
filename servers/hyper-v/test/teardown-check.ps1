@@ -358,4 +358,28 @@ $f = New-Fixture 0
 $bind.zeroStill = [ordered]@{ result = (Try-Run $f 'ask'); plans = $f.sys.plans; reasked = @($f.sys.changes).Count; gone = (Gone $f) }
 $r.bind = $bind
 
+# MC-1602 round 2: uninstall's own pre-confirmation status read (Get-HelperSummary over Read-HelperStatus, bounded),
+# in Invoke-Teardown's real order, against a pipe that accepts and never answers (served here, overlapped, several
+# instances): a keep reaches its question, saying the helper didn't answer; a remove refuses as for a helper that
+# isn't running, with nothing changed. Neither hangs.
+$script:silentName = "hvmcp-silent-$PID-$([guid]::NewGuid().ToString('n'))"
+$script:servers = @(for ($i = 0; $i -lt 6; $i++) {
+    $srv = New-Object IO.Pipes.NamedPipeServerStream($script:silentName, [IO.Pipes.PipeDirection]::InOut, 6, [IO.Pipes.PipeTransmissionMode]::Byte, [IO.Pipes.PipeOptions]::Asynchronous)
+    $null = $srv.WaitForConnectionAsync() # accepted by the kernel; nothing here ever reads or answers
+    $srv
+  })
+function Run-Silent($f, [string]$mode) {
+  $ops = New-Ops $f
+  $script:said = New-Object Collections.ArrayList
+  $ops.HelperStatus = { Get-HelperSummary { Read-HelperStatus -TimeoutMs 1000 -PipeName $script:silentName } { param($m) [void]$script:said.Add($m) } }
+  $t0 = Get-Date
+  $res = try {
+    $o = @(Invoke-Teardown -Mode $mode -State $f.state -Install $f.install -Root $HKCU -KeyPath $f.keyPath -Trusted $trusted -RootOwners $who -Who $who -Ops $ops -Crash { param($b) })
+    if ($o.Count -and $o[-1] -eq 'cancelled') { 'cancelled' } else { 'ok' }
+  } catch { $_.Exception.Message }
+  [ordered]@{ result = $res; calls = (($f.sys.calls | Where-Object { $_ -ne 'state' }) -join ','); said = @($script:said); ms = [int]((Get-Date) - $t0).TotalMilliseconds; poolKept = (Test-Path (Join-Path $f.disk 'pool\i-1')) }
+}
+$r.silent = [ordered]@{ keep = (Run-Silent (New-Fixture) 'keep'); remove = (Run-Silent (New-Fixture) 'remove') }
+foreach ($s in $script:servers) { $s.Dispose() }
+
 [Console]::Out.WriteLine('RESULT:' + (ConvertTo-Json $r -Compress -Depth 6))

@@ -117,10 +117,10 @@ $ops = @{
     if ((Get-ItemProperty -Path $gcs -ErrorAction SilentlyContinue).ElementName -eq 'hyper-v MCP: SSH to Linux guests (vsock port 22)') { Remove-Item -Path $gcs -Force; Step 'The Linux guests'' vsock port registration removed.' }
   }
   RemoveGroup = { if (Get-LocalGroup -Name $groupName -ErrorAction SilentlyContinue) { Remove-LocalGroup -Name $groupName; Step "Group '$groupName' removed." } }
+  # MC-1602 round 2: bounded (Read-HelperStatus): a helper that doesn't answer is unavailable, never a hang.
   HelperStatus = {
     if ($Mode -eq 'Direct' -or -not (PipeOpen)) { return $null }
-    $st = Invoke-Helper 'status'
-    return [pscustomobject]@{ vms = [int]$st.data.vms; job = $st.data.job }
+    Get-HelperSummary { Read-HelperStatus } { param($m) Step $m }
   }
   Quiesce = {
     param($purpose)
@@ -160,6 +160,17 @@ $ops = @{
       Write-Host 'Keep the pool (KEEP):' -ForegroundColor Yellow
       Write-Host '  keeps the VMs, their checkpoints, cached images, the disk folders and the helper''s state, with their records (setup recognises them when run again);'
       Write-Host '  removes the service, its rights, the group, the vsock registration, setup''s host-mode switch (setup makes it again), the install folder and the Installed apps entry'
+    }
+    # MC-1602: the helper's leases and runs, which stopping it ends: listed here, so this one answer covers them too.
+    $lr = Read-HelperLeases $(if ($Mode -eq 'Direct') { '' } else { [string](Get-Service $svc -ErrorAction SilentlyContinue).Status }) {
+      if (-not (PipeOpen)) { throw 'the service is running but its pipe isn''t open (the helper may be starting, or stuck)' }
+      Read-HelperStatus
+    }
+    if ($lr.installed -and -not $lr.known) {
+      Write-Host "The helper's leases couldn't be read ($($lr.why)): there may be leases and runs in progress that uninstalling (it stops the helper) would end." -ForegroundColor Yellow
+    } elseif (@($lr.leases).Count -or $lr.job) {
+      Write-Host 'The helper is in use: uninstalling stops it, which ends these leases and their runs:' -ForegroundColor Yellow
+      foreach ($l in @(Format-HelperLeases $lr { param($id) Get-ClientName $id })) { Write-Host $l }
     }
     $ask = switch ($info.mode) { 'remove' { 'Type REMOVE to go ahead' } 'keep' { 'Type KEEP to go ahead' } default { 'Type REMOVE to remove everything, or KEEP to keep the pool' } }
     $a = (Read-Host "$ask (anything else cancels, with nothing changed)").Trim()
