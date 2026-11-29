@@ -79,6 +79,12 @@ test('install.ps1 reads the leases and asks before it changes anything, and has 
   const c = confirm[0]
   assert.ok(c.indexOf('Read-HelperLeases') >= 0 && c.indexOf('Read-HelperLeases') < c.indexOf('Read-Host'))
   assert.ok(c.indexOf('Read-HelperStatus') > c.indexOf('Read-HelperLeases') && c.indexOf('Read-HelperStatus') < c.indexOf('Read-Host'))
+  // Round 2: its earlier status read, before the question (HelperStatus), is bounded too (units.test.js runs it in
+  // Invoke-Teardown's order against a pipe that never answers).
+  const hs = /^\s*HelperStatus = \{[\s\S]*?^\s*\}\r?\n/m.exec(un)
+  assert.ok(hs, 'uninstall.ps1\'s HelperStatus')
+  assert.match(hs[0], /Get-HelperSummary \{ Read-HelperStatus \}/)
+  assert.doesNotMatch(hs[0], /Invoke-Helper/)
 })
 
 /**

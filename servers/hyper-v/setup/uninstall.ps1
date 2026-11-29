@@ -117,10 +117,10 @@ $ops = @{
     if ((Get-ItemProperty -Path $gcs -ErrorAction SilentlyContinue).ElementName -eq 'hyper-v MCP: SSH to Linux guests (vsock port 22)') { Remove-Item -Path $gcs -Force; Step 'The Linux guests'' vsock port registration removed.' }
   }
   RemoveGroup = { if (Get-LocalGroup -Name $groupName -ErrorAction SilentlyContinue) { Remove-LocalGroup -Name $groupName; Step "Group '$groupName' removed." } }
+  # MC-1602 round 2: bounded (Read-HelperStatus): a helper that doesn't answer is unavailable, never a hang.
   HelperStatus = {
     if ($Mode -eq 'Direct' -or -not (PipeOpen)) { return $null }
-    $st = Invoke-Helper 'status'
-    return [pscustomobject]@{ vms = [int]$st.data.vms; job = $st.data.job }
+    Get-HelperSummary { Read-HelperStatus } { param($m) Step $m }
   }
   Quiesce = {
     param($purpose)

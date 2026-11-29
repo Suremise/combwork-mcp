@@ -12,7 +12,9 @@ service and folders as they are then, whoever made them. Nobody has to keep a sc
   checks what is installed (changing nothing), then shows one screen of what goes and asks once: type `REMOVE` to
   remove everything, or `KEEP` to keep the pool and remove only the helper. Anything else cancels, with nothing
   changed (MC-1583). Uninstalling stops the helper, so that screen also lists its active leases and runs in progress,
-  which stopping it ends (or says they couldn't be read): the same answer covers them (MC-1602).
+  which stopping it ends (or says they couldn't be read): the same answer covers them (MC-1602). A helper that
+  doesn't answer its status within 15 s counts as not running: `KEEP` is still offered, and `REMOVE` is refused, as
+  for a helper that isn't running, since its VMs can't be confirmed removed.
 - Or, in an admin terminal (cmd or PowerShell; one line), the installed copy:
   ```
   cmd /c call "C:\Program Files\hyperv-mcp\uninstall.cmd"

@@ -532,6 +532,18 @@ for (const E of ENGINES) test(`uninstall teardown under PowerShell ${E.name} (no
   assert.match(a.forgedJournal, /no storage receipts.*Nothing was changed/)
   assert.strictEqual(a.victimSurvives, true)
   assert.strictEqual(a.forgedNoKey, true)
+  // MC-1602 round 2: uninstall's real pre-confirmation status read against a helper pipe that never answers: bounded;
+  // keep reaches its question (and says why the helper counts as not running), remove refuses with nothing changed.
+  const { keep, remove } = a.silent
+  assert.strictEqual(keep.result, 'ok', JSON.stringify(keep))
+  assert.match(keep.calls, /^confirm,/, 'the question, before anything is stopped or removed')
+  // A pipe with no buffer and no reader holds the request itself, so the bound that fires may be the send's.
+  assert.match(keep.said[0], /^The helper didn't answer its status \(it didn't (answer within 1 s \(it may be busy or stuck\)|take the status request within 1 s)\): it is treated as not running\.$/)
+  assert.ok(keep.poolKept)
+  assert.match(remove.result, /The helper isn't running, so its VMs can't be confirmed removed.*Nothing was changed/)
+  assert.strictEqual(remove.calls, '', 'no question, nothing stopped or removed')
+  assert.ok(remove.poolKept)
+  for (const x of [keep, remove]) assert.ok(x.ms < 30_000, `bounded (${x.ms} ms)`)
   assert.match(a.mismatch, /identity differs from its receipt.*Nothing was changed/)
   assert.strictEqual(a.mismatchUnchanged, true)
   assert.match(a.reparseTarget, /is a link or junction: refusing to delete through it/)

@@ -274,8 +274,11 @@ node --test test\units.test.js test\leases.test.js test\sessions.test.js test\gu
   `y` and `-Force` going on, a non-interactive session without `-Force` refused, no question with no leases or no
   service, and leases that can't be read said so and asked about: a stopped service, a closed pipe, a reply without
   data, and, through the real bounded `Read-HelperStatus`, pipes the test serves that accept and never answer, hang
-  up, or aren't there. A helper from before MC-1602 (its reply without the list) still names its leased VMs. And that the check comes before every
-  change setup makes, and that uninstall's one confirmation lists them before its question.
+  up, or aren't there. A helper from before MC-1602 (its reply without the list) still names its leased VMs. And that
+  the check comes before every change setup makes, that uninstall's one confirmation lists them before its question,
+  and that uninstall's earlier status read (`HelperStatus`) is the bounded one too: `teardown-check.ps1` runs it in
+  `Invoke-Teardown`'s order against a pipe it serves that never answers (keep reaches its question; remove refuses,
+  nothing changed; neither hangs).
 - `persistent.test.js` (MC-1582): a persistent VM's plan and journal (only the VMs it builds), its approval text and
   `vm_status`; plain acquires never get it, a named one does, with no work-session cap but `maxLeaseMinutes` per
   renewal; its state kept through stop, a plain start, release and the next lease, each a park and never a restore;

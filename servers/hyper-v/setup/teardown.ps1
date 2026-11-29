@@ -398,6 +398,15 @@ function Read-HelperStatus([int]$TimeoutMs = 15000, [string]$PipeName = 'hyperv-
   } finally { $pipe.Dispose() }
 }
 
+# Uninstall's HelperStatus (MC-1602 round 2): { vms, job } from $Read (Read-HelperStatus, bounded), or $null, said
+# so, when the helper doesn't answer: then it counts as not running, so a keep-pool uninstall reaches its question
+# (with the lease warning), and a remove refuses as it does for a helper that isn't running (its VMs can't be
+# confirmed removed).
+function Get-HelperSummary([scriptblock]$Read, [scriptblock]$Say) {
+  try { $st = & $Read } catch { & $Say "The helper didn't answer its status ($($_.Exception.Message)): it is treated as not running."; return $null }
+  return [pscustomobject]@{ vms = [int]$st.data.vms; job = $st.data.job }
+}
+
 # What a helper holds: { installed, known, why, leases[], job, older }. $Service: the service's status ('Running',
 # 'Stopped', ...; '' when there is none); $Status: returns the helper's status reply (throws when it can't be read).
 # No service (a first install, or direct mode): nothing to end, no question. An installed service that is stopped,
