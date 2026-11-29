@@ -266,6 +266,14 @@ node --test test\units.test.js test\leases.test.js test\sessions.test.js test\gu
   2 MB boundary, from offsets and four files in one call; through `server.js` against the stub, each part's header
   naming exactly the bytes it carries; and a guest that reads from the wrong offset, bytes changed on the way or no
   hash, each failing the read with none of the file sent.
+- `restartcheck.test.js` (MC-1602): before a setup rerun restarts the helper. The helper's `status` lists each
+  active lease (VM, project, connection, client pid, since, deadline, VM running, runs in progress), through
+  `helper.js` against the stub; then `install.ps1`'s own block, cut from the script and run non-elevated under each
+  PowerShell with the service, its pipe and the prompt faked, against that real reply: the leases listed, `N` or
+  Enter changing nothing (exit 1), `y` and `-Force` going on, a non-interactive session without `-Force` refused, no
+  question with no leases or a stopped service, leases that can't be read said so and asked about, and a helper from
+  before MC-1602 (its reply without the list) still naming its leased VMs. And that the check comes before every
+  change setup makes, and that uninstall's one confirmation lists them before its question.
 - `persistent.test.js` (MC-1582): a persistent VM's plan and journal (only the VMs it builds), its approval text and
   `vm_status`; plain acquires never get it, a named one does, with no work-session cap but `maxLeaseMinutes` per
   renewal; its state kept through stop, a plain start, release and the next lease, each a park and never a restore;

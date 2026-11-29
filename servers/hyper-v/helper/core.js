@@ -2268,6 +2268,8 @@ class Helper {
     if (cwd !== undefined && linux && (typeof cwd !== 'string' || !cwd.startsWith('/') || cwd.length > 1024 || /[\0-\x1f]/.test(cwd))) throw new Error('cwd must be an absolute guest folder such as /build')
     if (cwd !== undefined && !linux && (typeof cwd !== 'string' || !/^[a-zA-Z]:\\/.test(cwd) || cwd.length > 260 || /[\0-\x1f"]/.test(cwd))) throw new Error('cwd must be an absolute guest folder such as C:\\build')
     const vm = this.vmOf(lease)
+    // MC-1602: runs in progress (or waiting for the VM's lock), which status lists for setup before it restarts the helper.
+    lease.activeRuns = (lease.activeRuns || 0) + 1
     return this.vmLock(vm.vmId)(async () => {
       this.stillHeld(lease)
       // Again inside the lock: a run queued behind an interactive one that restored the VM (or failed to, and
@@ -2330,7 +2332,7 @@ class Helper {
         `--- stderr${r.stderrCut ? ` (first ${this.tm(lease).ms.outputBytes} bytes)` : ''} ---`, out(r.stderr)
       ]
       return { text: lines.join('\n'), isError: !!r.timedOut || !!restored, data: { exitCode: exit, timedOut: !!r.timedOut, session, ...(restored ? { restored: true } : {}) } }
-    })
+    }).finally(() => { lease.activeRuns-- })
   }
 
   /**
@@ -2793,7 +2795,11 @@ class Helper {
       `Timings for this connection: ${timing.describe(this.tm({ timing: this.connTiming(connId) }))}${this.policy.timingCaps && Object.keys(this.policy.timingCaps).length ? `; setup's caps: ${Object.entries(this.policy.timingCaps).map(([k, v]) => `${k} ${v}`).join(', ')}` : ''}.`,
       'vm_acquire\'s vm names one VM: for trials and censuses on a specific VM, not for normal use (it waits in line like any other request, for that VM only).'
     ]
-    return { text: lines.filter(Boolean).join('\n'), data: { vms: s.vms.size, job: this.job ? this.job.op : null, epoch: this.journal.epoch, connections: this.conns.size, lastJob: this.lastJob } }
+    // MC-1602: every active lease, for setup to list before it restarts or stops the helper (read-only, like the rest):
+    // its VM, project, the client's connection and process id, when it began, its deadline, whether the VM is running
+    // and how many runs are in progress in it.
+    const leases = [...this.leases.values()].map(l => ({ vm: l.vmName, project: l.project, connection: String(l.connId), pid: l.pid ?? null, since: new Date(l.acquiredAt).toISOString(), until: new Date(l.deadline).toISOString(), vmRunning: !!l.running, runs: l.activeRuns || 0 }))
+    return { text: lines.filter(Boolean).join('\n'), data: { vms: s.vms.size, job: this.job ? this.job.op : null, epoch: this.journal.epoch, connections: this.conns.size, lastJob: this.lastJob, leases } }
   }
 
   // ---------- pool plans ----------

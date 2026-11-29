@@ -8,6 +8,14 @@ keeps its own version in `servers/<name>/meta.json`. Releases before 1.8.0 are o
 
 ### hyper-v
 
+- A setup rerun (`setup\install.cmd`) restarts the helper, which ends every agent's lease and run in progress, and
+  whoever ran it had no way to know. Now, before it changes anything, setup lists the helper's active leases (the VM,
+  its project, connection and client process, since when, and whether a run is in progress) and asks
+  `Continue? [y/N]`: no, or Enter, changes nothing. No leases: no question. Leases that can't be read are said so and
+  asked about, never taken as none. `-Force` goes on without asking; a non-interactive session without it is
+  refused. Uninstall lists them on its one confirmation screen. The helper's `status` gives the list (read-only), so a
+  helper from before this lists only the leased VMs, not who holds them. See [setup.md](servers/hyper-v/docs/setup.md)
+  (MC-1602).
 - `vm_read_out` read a Windows guest's files from their start whatever the `offset`, and so returned wrong bytes
   under headers naming the right range: an `offset` read gave the file's first bytes, and a read of more than 2 MB
   (which the helper makes in 2 MB calls, each from an offset) repeated them, so a file read whole past 2 MB, or the

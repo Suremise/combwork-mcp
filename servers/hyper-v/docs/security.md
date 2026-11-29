@@ -114,6 +114,11 @@ After 3 starts within 10 minutes, the host exits and leaves the restart to the S
 itself dies, its job closes and the helper dies with it. The host refuses to start if its pipe name already exists,
 since another program may have created it first.
 
+A setup rerun or an uninstall stops the helper the same way, ending every lease and run in progress (the next
+helper's recovery restores each VM). Before either changes anything, it reads the active leases through the pipe's
+read-only status (nothing new is written, and no new way in) and lists them, and setup asks before going on
+(MC-1602: see [setup.md](setup.md)).
+
 **Warm sessions.** A lease can stay running across runs. Nothing about its end changes: release, the deadline and a
 disconnect restore and verify the VM, and kill whatever is in flight, a sync included. Renewals are bounded by the
 policy (each up to `maxLeaseMinutes`, all within `maxSessionMinutes` of the acquire, which setup refuses below one
